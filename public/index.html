@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>批发客户选货系统</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #f4f6f8; color: #1f2937; padding-bottom: 90px; }
+    .topbar { background: #111827; color: #fff; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 20; }
+    .topbar h1 { margin: 0; font-size: 16px; }
+    .container { max-width: 720px; margin: 16px auto; padding: 0 14px; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,0.06); }
+    input, select, textarea, button { font-size: 15px; border-radius: 8px; }
+    input, select, textarea { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; margin-top: 6px; margin-bottom: 12px; }
+    button { cursor: pointer; border: none; padding: 10px 16px; background: #2563eb; color: #fff; font-weight: 600; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    button.danger { background: #dc2626; color: #fff; }
+    button.success { background: #16a34a; color: #fff; }
+    .prod-card { display: flex; gap: 12px; align-items: flex-start; }
+    .thumb { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; background: #f3f4f6; flex-shrink: 0; }
+    .thumb-sm { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; background: #f3f4f6; flex-shrink: 0; }
+    .tag { display: inline-block; background: #eff6ff; color: #1d4ed8; padding: 2px 8px; border-radius: 6px; font-size: 12px; margin-right: 6px; margin-bottom: 6px; }
+    .cart-bar { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid #e5e7eb; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; z-index: 30; }
+    .order-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
+    .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 14px; }
+    .msg.err { background: #fef2f2; color: #b91c1c; }
+    .msg.ok { background: #f0fdf4; color: #15803d; }
+    .row-flex { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .row-flex > * { flex: 1; min-width: 110px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <h1 id="pageTitle">批发选货中心</h1>
+    <div style="display:flex;gap:8px;">
+      <button class="secondary" style="padding:6px 10px;font-size:13px;" onclick="switchView('shop')">选货页</button>
+      <button class="secondary" style="padding:6px 10px;font-size:13px;" onclick="switchView('admin')">管理后台</button>
+    </div>
+  </div>
+  <div class="container" id="app"></div>
+
+<script>
+const API = '/api';
+let deviceToken = localStorage.getItem('bg_device_token');
+if (!deviceToken) {
+  deviceToken = 'dev_' + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
+  localStorage.setItem('bg_device_token', deviceToken);
+}
+
+let state = {
+  view: 'shop',
+  passcode: localStorage.getItem('bg_passcode') || '',
+  customerName: localStorage.getItem('bg_customer_name') || '',
+  products: [],
+  cart: [],
+  adminToken: sessionStorage.getItem('bg_admin_token') || '',
+  adminData: null
+};
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function switchView(v) {
+  state.view = v;
+  location.hash = v === 'admin' ? '#admin' : '';
+  render();
+}
+
+async function render() {
+  const hash = location.hash || '';
+  const app = document.getElementById('app');
+
+  if (hash.startsWith('#order=')) {
+    const orderNo = decodeURIComponent(hash.replace('#order=', ''));
+    document.getElementById('pageTitle').textContent = '订单明细单据';
+    const res = await fetch(`${API}/order-detail?order_no=${encodeURIComponent(orderNo)}`);
+    const data = await res.json();
+    if (!data.ok) {
+      app.innerHTML = `<div class="card"><div class="msg err">${esc(data.error || '未找到订单')}</div></div>`;
+      return;
+    }
+    const o = data.order;
+    app.innerHTML = `
+      <div class="card">
+        <h2 style="margin-top:0;">订单号：${esc(o.order_no)}</h2>
+        <p>客户：<b>${esc(o.customer_name)}</b> | 时间：${esc(o.created_at)}</p>
+        <p>总件数：<b>${o.total_qty}</b> 件 | 合计金额：<b>${Number(o.total_amount).toFixed(2)}</b></p>
+        ${o.note ? `<p>备注：${esc(o.note)}</p>` : ''}
+        <hr style="border:none;border-top:1px solid #eee;margin:12px 0;" />
+        ${o.items.map(it => `
+          <div class="order-row">
+            <img class="thumb-sm" src="${esc(it.image_url || '')}" alt="" />
+            <div style="flex:1;">
+              <div><b>${esc(it.name)}</b> <span style="color:#6b7280;">(${esc(it.sku)})</span></div>
+              <div style="font-size:13px;color:#4b5563;">颜色：${esc(it.color || '-')} ${it.size ? '| 尺码：' + esc(it.size) : ''} | 单价：${Number(it.price || 0).toFixed(2)}</div>
+            </div>
+            <div style="font-weight:700;">× ${it.qty}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+    return;
+  }
+
+  if (hash === '#admin' || state.view === 'admin') {
+    document.getElementById('pageTitle').textContent = '批发管理后台';
+    renderAdmin(app);
+    return;
+  }
+
+  document.getElementById('pageTitle').textContent = '批发客户选货中心';
+  renderShop(app);
+}
+
+async function renderShop(app) {
+  if (!state.passcode) {
+    app.innerHTML = `
+      <div class="card">
+        <h2 style="margin-top:0;">输入专属选货口令</h2>
+        <p style="color:#4b5563;font-size:14px;">每个口令最多可在 2 台设备使用，超过上限请联系批发商调整。</p>
+        <div id="loginMsg"></div>
+        <label>客户口令</label>
+        <input id="passcodeInput" placeholder="例如：BG1001" />
+        <button onclick="doCustomerLogin()">进入选货</button>
+      </div>
+    `;
+    return;
+  }
+
+  const res = await fetch(`${API}/products?passcode=${encodeURIComponent(state.passcode)}&device_token=${encodeURIComponent(deviceToken)}`);
+  const data = await res.json();
+  if (!data.ok) {
+    state.passcode = '';
+    localStorage.removeItem('bg_passcode');
+    app.innerHTML = `
+      <div class="card">
+        <div class="msg err">${esc(data.error || '验证失败，请重新输入口令')}</div>
+        <label>客户口令</label>
+        <input id="passcodeInput" placeholder="输入口令" />
+        <button onclick="doCustomerLogin()">重新登录</button>
+      </div>
+    `;
+    return;
+  }
+
+  state.products = data.products || [];
+  const totalQty = state.cart.reduce((s, x) => s + x.qty, 0);
+  const totalAmt = state.cart.reduce((s, x) => s + x.qty * x.price, 0);
+
+  app.innerHTML = `
+    <div class="card" style="display:flex;justify-content:space-between;align-items:center;">
+      <div>当前客户：<b>${esc(state.customerName)}</b></div>
+      <button class="secondary" style="padding:6px 12px;font-size:13px;" onclick="logoutCustomer()">切换口令</button>
+    </div>
+    <div id="shopMsg"></div>
+    ${state.products.map((p, idx) => {
+      const colors = (p.colors || '默认色').split(/[,，/]/).map(s => s.trim()).filter(Boolean);
+      const sizes = (p.sizes || '').split(/[,，/]/).map(s => s.trim()).filter(Boolean);
+      return `
+        <div class="card prod-card">
+          <img class="thumb" src="${esc(p.image_url)}" alt="${esc(p.name)}" />
+          <div style="flex:1;">
+            <div style="font-weight:700;font-size:16px;">${esc(p.name)}</div>
+            <div style="font-size:13px;color:#6b7280;margin:2px 0;">款号：${esc(p.sku)} | 单价：<b>${Number(p.price).toFixed(2)}</b></div>
+            <div class="row-flex" style="margin-top:8px;">
+              <select id="color_${idx}">
+                ${colors.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+              </select>
+              ${sizes.length ? `
+                <select id="size_${idx}">
+                  ${sizes.map(sz => `<option value="${esc(sz)}">${esc(sz)}</option>`).join('')}
+                </select>
+              ` : `<input type="hidden" id="size_${idx}" value="" />`}
+              <input id="qty_${idx}" type="number" min="1" value="10" style="margin:0;" />
+            </div>
+            <button style="margin-top:8px;padding:8px 14px;font-size:14px;" onclick="addToCart(${idx})">加入选货单</button>
+          </div>
+        </div>
+      `;
+    }).join('')}
+
+    <div class="card">
+      <h3 style="margin-top:0;">已选清单（${totalQty} 件，合计 ${totalAmt.toFixed(2)}）</h3>
+      ${state.cart.length === 0 ? '<p style="color:#6b7280;">还没有添加商品</p>' : state.cart.map((c, i) => `
+        <div class="order-row">
+          <img class="thumb-sm" src="${esc(c.image_url)}" alt="" />
+          <div style="flex:1;">
+            <div><b>${esc(c.name)}</b> (${esc(c.sku)})</div>
+            <div style="font-size:13px;color:#4b5563;">${esc(c.color)} ${c.size ? '/ ' + esc(c.size) : ''} × ${c.qty}</div>
+          </div>
+          <button class="danger" style="padding:6px 10px;font-size:12px;" onclick="removeCart(${i})">删</button>
+        </div>
+      `).join('')}
+      <label style="display:block;margin-top:12px;">订单备注（可选）</label>
+      <input id="orderNote" placeholder="例如：尽快发货、分箱标注等" />
+      <button class="success" style="width:100%;padding:12px;" onclick="submitOrder()">提交订单（无需付款）</button>
+    </div>
+
+    <div class="cart-bar">
+      <div>已选 <b>${totalQty}</b> 件 · 合计 <b>${totalAmt.toFixed(2)}</b></div>
+      <button class="success" onclick="submitOrder()">立即提交订单</button>
+    </div>
+  `;
+}
+
+async function doCustomerLogin() {
+  const passcode = document.getElementById('passcodeInput').value.trim();
+  const res = await fetch(`${API}/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      passcode,
+      device_token: deviceToken,
+      device_info: navigator.userAgent.slice(0, 60)
+    })
+  });
+  const data = await res.json();
+  if (!data.ok) {
+    document.getElementById('loginMsg').innerHTML = `<div class="msg err">${esc(data.error)}</div>`;
+    return;
+  }
+  state.passcode = passcode;
+  state.customerName = data.customer.name;
+  localStorage.setItem('bg_passcode', passcode);
+  localStorage.setItem('bg_customer_name', data.customer.name);
+  render();
+}
+
+function logoutCustomer() {
+  state.passcode = '';
+  state.customerName = '';
+  localStorage.removeItem('bg_passcode');
+  localStorage.removeItem('bg_customer_name');
+  render();
+}
+
+function addToCart(idx) {
+  const p = state.products[idx];
+  const color = document.getElementById(`color_${idx}`).value;
+  const size = document.getElementById(`size_${idx}`).value;
+  const qty = Number(document.getElementById(`qty_${idx}`).value || 0);
+  if (qty <= 0) return;
+  state.cart.push({
+    sku: p.sku,
+    name: p.name,
+    price: Number(p.price),
+    image_url: p.image_url,
+    color,
+    size,
+    qty
+  });
+  render();
+}
+
+function removeCart(i) {
+  state.cart.splice(i, 1);
+  render();
+}
+
+async function submitOrder() {
+  if (state.cart.length === 0) {
+    alert('请先添加商品到选货单');
+    return;
+  }
+  const note = document.getElementById('orderNote') ? document.getElementById('orderNote').value : '';
+  const res = await fetch(`${API}/orders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      passcode: state.passcode,
+      device_token: deviceToken,
+      items: state.cart,
+      note
+    })
+  });
+  const data = await res.json();
+  if (!data.ok) {
+    document.getElementById('shopMsg').innerHTML = `<div class="msg err">${esc(data.error)}</div>`;
+    return;
+  }
+  state.cart = [];
+  render();
+  document.getElementById('shopMsg').innerHTML = `
+    <div class="msg ok">
+      订单已提交！单号：<b>${esc(data.order_no)}</b>（共 ${data.total_qty} 件），已同步发送至后台与微信。<br/>
+      <a href="${esc(data.order_url)}">点此查看带缩略图订单单据</a>
+    </div>
+  `;
+}
+
+async function renderAdmin(app) {
+  if (!state.adminToken) {
+    app.innerHTML = `
+      <div class="card">
+        <h2 style="margin-top:0;">管理员登录</h2>
+        <div id="adminMsg"></div>
+        <label>管理密码（你在 Cloudflare 设定的 ADMIN_PASS）</label>
+        <input id="adminPassInput" type="password" placeholder="输入管理员密码" />
+        <button onclick="doAdminLogin()">登录后台</button>
+      </div>
+    `;
+    return;
+  }
+
+  const res = await fetch(`${API}/admin/dashboard`, {
+    headers: { 'Authorization': 'Bearer ' + state.adminToken }
+  });
+  if (res.status === 401) {
+    state.adminToken = '';
+    sessionStorage.removeItem('bg_admin_token');
+    renderAdmin(app);
+    return;
+  }
+  const data = await res.json();
+  state.adminData = data;
+
+  app.innerHTML = `
+    <div id="adminNotice"></div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">1. 新增客户口令（默认限 2 台设备）</h3>
+      <div class="row-flex">
+        <input id="custName" placeholder="客户名称（如 Sofia 店）" />
+        <input id="custCode" placeholder="口令（如 BG1001）" />
+        <input id="custMax" type="number" value="2" min="1" placeholder="设备上限" />
+      </div>
+      <button onclick="addCustomer()">添加客户口令</button>
+      <hr style="border:none;border-top:1px solid #eee;margin:14px 0;" />
+      ${(data.customers || []).map(c => `
+        <div class="order-row">
+          <div style="flex:1;">
+            <div><b>${esc(c.name)}</b> · 口令：<span class="tag">${esc(c.passcode)}</span></div>
+            <div style="font-size:13px;color:#4b5563;">已绑定：<b>${c.bound_devices}</b> / 上限：<b>${c.max_devices}</b> 台</div>
+          </div>
+          <button class="secondary" style="padding:6px 10px;font-size:12px;" onclick="setCustomerLimit(${c.id}, ${Number(c.max_devices) + 1})">+1设备</button>
+          <button class="danger" style="padding:6px 10px;font-size:12px;" onclick="resetCustomerDevices(${c.id})">清空设备</button>
+        </div>
+      `).join('')}
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">2. 上架批发商品（自动压缩缩略图）</h3>
+      <div class="row-flex">
+        <input id="prodSku" placeholder="款号（如 K8801）" />
+        <input id="prodName" placeholder="商品名称" />
+        <input id="prodPrice" type="number" step="0.01" placeholder="批发单价" />
+      </div>
+      <div class="row-flex">
+        <input id="prodColors" placeholder="颜色（多个用逗号隔开，如 黑,白,红）" />
+        <input id="prodSizes" placeholder="尺码（可选，如 S,M,L,XL）" />
+      </div>
+      <label>选择商品图片（自动压缩为缩略图存入数据库）</label>
+      <input id="prodFile" type="file" accept="image/*" onchange="handleImageFile(event)" />
+      <input id="prodImgData" type="hidden" />
+      <img id="prodPreview" class="thumb" style="display:none;margin-bottom:10px;" />
+      <div><button onclick="addProduct()">发布商品</button></div>
+      <hr style="border:none;border-top:1px solid #eee;margin:14px 0;" />
+      ${(data.products || []).map(p => `
+        <div class="order-row">
+          <img class="thumb-sm" src="${esc(p.image_url)}" alt="" />
+          <div style="flex:1;">
+            <div><b>${esc(p.name)}</b> (${esc(p.sku)}) · ${Number(p.price).toFixed(2)}</div>
+            <div style="font-size:12px;color:#6b7280;">颜色：${esc(p.colors)} ${p.sizes ? '| 尺码：' + esc(p.sizes) : ''}</div>
+          </div>
+          <button class="danger" style="padding:6px 10px;font-size:12px;" onclick="deleteProduct(${p.id})">删除</button>
+        </div>
+      `).join('')}
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">3. 后台历史订单</h3>
+      ${(data.orders || []).map(o => `
+        <div class="order-row">
+          <div style="flex:1;">
+            <div><b>${esc(o.order_no)}</b> · ${esc(o.customer_name)} · <b>${o.total_qty}</b> 件</div>
+            <div style="font-size:12px;color:#6b7280;">${esc(o.created_at)}</div>
+          </div>
+          <a href="#order=${encodeURIComponent(o.order_no)}" onclick="state.view='order';render();">查看带图单据</a>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function doAdminLogin() {
+  const pass = document.getElementById('adminPassInput').value;
+  state.adminToken = pass;
+  sessionStorage.setItem('bg_admin_token', pass);
+  renderAdmin(document.getElementById('app'));
+}
+
+function handleImageFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const maxSize = 240;
+      let w = img.width, h = img.height;
+      if (w > h && w > maxSize) { h = Math.round(h * maxSize / w); w = maxSize; }
+      else if (h > maxSize) { w = Math.round(w * maxSize / h); h = maxSize; }
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      document.getElementById('prodImgData').value = dataUrl;
+      const pv = document.getElementById('prodPreview');
+      pv.src = dataUrl;
+      pv.style.display = 'block';
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function addCustomer() {
+  const name = document.getElementById('custName').value.trim();
+  const passcode = document.getElementById('custCode').value.trim();
+  const max_devices = Number(document.getElementById('custMax').value || 2);
+  const res = await fetch(`${API}/admin/customers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.adminToken },
+    body: JSON.stringify({ name, passcode, max_devices })
+  });
+  const d = await res.json();
+  document.getElementById('adminNotice').innerHTML = `<div class="msg ${d.ok ? 'ok' : 'err'}">${esc(d.ok ? '已添加客户口令' : d.error)}</div>`;
+  if (d.ok) renderAdmin(document.getElementById('app'));
+}
+
+async function setCustomerLimit(id, max_devices) {
+  await fetch(`${API}/admin/customer-update`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.adminToken },
+    body: JSON.stringify({ id, max_devices })
+  });
+  renderAdmin(document.getElementById('app'));
+}
+
+async function resetCustomerDevices(id) {
+  await fetch(`${API}/admin/customer-update`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.adminToken },
+    body: JSON.stringify({ id, reset_devices: true })
+  });
+  renderAdmin(document.getElementById('app'));
+}
+
+async function addProduct() {
+  const sku = document.getElementById('prodSku').value.trim();
+  const name = document.getElementById('prodName').value.trim();
+  const price = Number(document.getElementById('prodPrice').value || 0);
+  const colors = document.getElementById('prodColors').value.trim();
+  const sizes = document.getElementById('prodSizes').value.trim();
+  const image_url = document.getElementById('prodImgData').value;
+  const res = await fetch(`${API}/admin/products`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.adminToken },
+    body: JSON.stringify({ sku, name, price, colors, sizes, image_url })
+  });
+  const d = await res.json();
+  document.getElementById('adminNotice').innerHTML = `<div class="msg ${d.ok ? 'ok' : 'err'}">${esc(d.ok ? '商品已上架' : d.error)}</div>`;
+  if (d.ok) renderAdmin(document.getElementById('app'));
+}
+
+async function deleteProduct(id) {
+  await fetch(`${API}/admin/product-delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.adminToken },
+    body: JSON.stringify({ id })
+  });
+  renderAdmin(document.getElementById('app'));
+}
+
+window.addEventListener('hashchange', render);
+render();
+</script>
+</body>
+</html>
