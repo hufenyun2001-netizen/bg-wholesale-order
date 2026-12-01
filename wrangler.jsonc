@@ -3,10 +3,6 @@
   "name": "bg-wholesale-v3",
   "main": "_worker.js",
   "compatibility_date": "2026-01-01",
-  "assets": {
-    "directory": "./",
-    "binding": "ASSETS"
-  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -15,4 +11,3 @@
     }
   ]
 }
-
