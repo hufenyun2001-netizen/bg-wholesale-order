@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "bg-wholesale-shop",
+  "name": "bg-wholesale-v3",
   "main": "_worker.js",
   "compatibility_date": "2026-01-01",
   "assets": {
